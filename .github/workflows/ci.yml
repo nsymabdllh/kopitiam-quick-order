@@ -1,4 +1,4 @@
-@'
+
 name: CI
 
 on:
@@ -34,4 +34,3 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build backend Docker image
         run: docker build -t kopitiam-backend:ci ./backend
-'@ | Set-Content -Path .\.github\workflows\ci.yml -Encoding UTF8
