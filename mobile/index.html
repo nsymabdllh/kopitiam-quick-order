@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kopitiam & Warung Quick-Order</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #f4f1ea; color: #1f2937; padding: 16px; }
+    .app { max-width: 480px; margin: 0 auto; }
+    header { background: #14532d; color: #fff; padding: 16px; border-radius: 14px; margin-bottom: 14px; }
+    header h1 { margin: 0 0 4px; font-size: 1.25rem; }
+    header p { margin: 0; font-size: 0.85rem; opacity: 0.9; }
+    .card { background: #fff; border-radius: 12px; padding: 14px; margin-bottom: 12px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+    .card h2 { margin: 0 0 10px; font-size: 1.05rem; }
+    .menu-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid #eee; gap: 8px; }
+    .menu-row:last-child { border-bottom: none; }
+    .badge { display: inline-block; font-size: 0.72rem; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+    .avail { background: #dcfce7; color: #166534; }
+    .soldout { background: #fee2e2; color: #991b1b; }
+    .controls { display: flex; align-items: center; gap: 6px; }
+    input[type="number"], input[type="datetime-local"] { padding: 8px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 0.9rem; }
+    input[type="number"] { width: 64px; }
+    button { border: none; border-radius: 8px; padding: 8px 12px; font-weight: 600; cursor: pointer; font-size: 0.85rem; }
+    .btn-primary { background: #15803d; color: #fff; width: 100%; padding: 11px; font-size: 0.95rem; margin-top: 10px; }
+    .btn-toggle { background: #e2e8f0; color: #0f172a; }
+    .msg { padding: 10px; border-radius: 8px; font-size: 0.85rem; margin-top: 8px; display: none; }
+    .msg.ok { display: block; background: #dcfce7; color: #14532d; }
+    .msg.err { display: block; background: #fee2e2; color: #991b1b; }
+    .order-item { border-bottom: 1px solid #f1f5f9; padding: 8px 0; font-size: 0.88rem; }
+    .order-item:last-child { border-bottom: none; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>Kopitiam &amp; Warung Quick-Order</h1>
+      <p>Peak-Hour Mobile Ordering &amp; Counter Stock Control</p>
+    </header>
+
+    <div class="card">
+      <h2>Today's Menu</h2>
+      <div id="menuList">Loading menu...</div>
+    </div>
+
+    <div class="card">
+      <h2>Place Order</h2>
+      <label style="display:block; font-size:0.85rem; margin-bottom:4px;">Pickup Time</label>
+      <input type="datetime-local" id="pickupTime" style="width:100%;" />
+      <button class="btn-primary" onclick="submitOrder()">Submit Order</button>
+      <div id="orderMsg" class="msg"></div>
+    </div>
+
+    <div class="card">
+      <h2>Recent Orders &amp; Status</h2>
+      <div id="ordersList">Loading orders...</div>
+    </div>
+  </div>
+
+  <script>
+    const API = "http://localhost:8000";
+    let menuCache = [];
+
+    function setDefaultPickup() {
+      const d = new Date(Date.now() + 20 * 60000);
+      const pad = n => String(n).padStart(2, "0");
+      document.getElementById("pickupTime").value =
+        `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function showMsg(elId, text, ok) {
+      const el = document.getElementById(elId);
+      el.textContent = text;
+      el.className = "msg " + (ok ? "ok" : "err");
+    }
+
+    async function loadMenu() {
+      const res = await fetch(`${API}/menu`);
+      menuCache = await res.json();
+      document.getElementById("menuList").innerHTML = menuCache.map(item => `
+        <div class="menu-row">
+          <div>
+            <div><strong>${item.name}</strong> — RM ${Number(item.price).toFixed(2)}</div>
+            <div style="font-size:0.8rem; color:#475569;">
+              Stock: <span>${item.stock}</span> ·
+              <span class="badge ${item.is_available ? "avail" : "soldout"}">${item.is_available ? "Available" : "Sold Out"}</span>
+            </div>
+          </div>
+          <div class="controls">
+            <input type="number" min="0" max="${item.stock}" value="0" id="qty-${item.id}" ${item.is_available && item.stock > 0 ? "" : "disabled"} />
+            <button class="btn-toggle" onclick="toggleAvail(${item.id}, ${!item.is_available})">
+              ${item.is_available ? "Mark Sold Out" : "Set Available"}
+            </button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function toggleAvail(id, nextAvail) {
+      const res = await fetch(`${API}/menu/${id}/availability`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_available: nextAvail })
+      });
+      if (res.ok) await loadMenu();
+    }
+
+    async function submitOrder() {
+      const pickupVal = document.getElementById("pickupTime").value;
+      const items = [];
+      for (const m of menuCache) {
+        const q = parseInt(document.getElementById(`qty-${m.id}`)?.value || "0", 10);
+        if (q > 0) items.push({ menu_item_id: m.id, quantity: q });
+      }
+      if (!pickupVal || items.length === 0) {
+        showMsg("orderMsg", "Pick a pickup time and quantity > 0.", false);
+        return;
+      }
+      const res = await fetch(`${API}/orders`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pickup_time: new Date(pickupVal).toISOString(), items })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showMsg("orderMsg", `Order #${data.id} confirmed! Total: RM ${Number(data.total_price).toFixed(2)}`, true);
+        await loadMenu();
+        await loadOrders();
+      } else {
+        showMsg("orderMsg", data.detail || "Order rejected", false);
+      }
+    }
+
+    async function loadOrders() {
+      const res = await fetch(`${API}/orders`);
+      if (!res.ok) return;
+      const orders = await res.json();
+      const el = document.getElementById("ordersList");
+      el.innerHTML = orders.length ? orders.map(o => `
+        <div class="order-item">
+          <strong>Order #${o.id}</strong> · <span class="badge avail">Confirmed</span><br/>
+          Total: <strong>RM ${Number(o.total_price).toFixed(2)}</strong> · ${o.items.map(i => `Item #${i.menu_item_id} x${i.quantity}`).join(", ")}
+        </div>
+      `).join("") : `<div style="font-size:0.85rem; color:#64748b;">No orders yet.</div>`;
+    }
+
+    setDefaultPickup();
+    loadMenu();
+    loadOrders();
+  </script>
+</body>
+</html>
